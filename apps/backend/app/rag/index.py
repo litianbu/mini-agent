@@ -35,6 +35,7 @@ from pathlib import Path
 from ..core.config import settings
 from .chunk import split_markdown
 from .embed import embed_query, embed_texts
+from .retrieve import search_docs
 from .store import count, ensure_collection, flush, get_client, save_source, search
 
 # 仓库根目录：app/rag/index.py → [0]=app/rag [1]=app [2]=backend [3]=apps [4]=仓库根
@@ -127,12 +128,13 @@ def main(argv: list[str] | None = None) -> int:
         help="只处理这一篇（如 s1-code-map.md），不传则处理目录下全部",
     )
     parser.add_argument("--count", action="store_true", help="查看条数")
-    parser.add_argument("--search", metavar="问题", help="检索一次")
+    parser.add_argument("--search", metavar="问题", help="只用向量检索（不精排）")
+    parser.add_argument("--ask", metavar="问题", help="完整检索：召回 + 精排")
     parser.add_argument("--docs-dir", type=Path, default=DEFAULT_DOCS_DIR, help="文档目录")
     parser.add_argument("--top-k", type=int, default=5, help="检索返回条数")
     args = parser.parse_args(argv)
 
-    if not any([args.init, args.rebuild, args.count, args.search, args.file]):
+    if not any([args.init, args.rebuild, args.count, args.search, args.ask, args.file]):
         parser.print_help()
         return 1
 
@@ -187,6 +189,23 @@ def main(argv: list[str] | None = None) -> int:
         for i, hit in enumerate(hits, 1):
             print(f"  {i}. {hit}")
             print(f"     {hit.content[:100].replace(chr(10), ' ')}…")
+        return 0
+
+    if args.ask:
+        print(f"\n问：{args.ask}")
+        t0 = time.perf_counter()
+        got = asyncio.run(search_docs(args.ask, top_k=args.top_k, verbose=True))
+        print(f"\n  用时 {time.perf_counter() - t0:.2f}s")
+        if not got:
+            print("  没有命中 —— 库里可能是空的，先跑 --rebuild")
+            return 1
+        print(f"命中 {len(got)} 条：\n")
+        for i, r in enumerate(got, 1):
+            print(f"  {i}. {r}")
+            print(f"     出处     {r.source}  「{r.heading}」")
+            if r.reranked:
+                print(f"     向量分   {r.vector_score:.4f} → 精排分 {r.score:.4f}")
+            print(f"     正文     {r.content[:110].replace(chr(10), ' ')}…\n")
         return 0
 
     return 0

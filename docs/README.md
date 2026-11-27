@@ -16,6 +16,9 @@
 | [step-08.md](step-08.md) | S7 · HTTP 加固：限流、超时、取消传播 | ✅ |
 | [step-09.md](step-09.md) | S10 · MCP：接入外部工具 | ✅ |
 | [step-10.md](step-10.md) | S12-1 · 文档切分：RAG 的第一步 | ✅ |
+| [step-11.md](step-11.md) | S12-2 · 向量化：把文字变成数字 | ✅ |
+| [step-12.md](step-12.md) | S12-3 · 存进 Milvus：库表两层、幂等、最终一致 | ✅ |
+| [step-13.md](step-13.md) | S12-4 · 检索层：召回 + 精排（带评测数字） | ✅ |
 
 > 看代码之前先翻 [`s1-code-map.md`](s1-code-map.md)。
 > 它把"从浏览器到模型再回来"的路径画成一张图，

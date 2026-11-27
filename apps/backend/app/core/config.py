@@ -115,6 +115,17 @@ class Settings(BaseSettings):
     embedding_batch_size: int = 64
     embedding_timeout: float = 30.0
 
+    # ── 精排 rerank（S12-4）───────────────────────────────
+    # 向量只判"像不像"，rerank 判"能不能回答"。
+    # 复用 embedding 的 base/key：同一个网关通常把两种接口一起提供。
+    #
+    # 留空 = 不做精排，检索退回纯向量顺序。
+    # 这不是"配置没填完"的兜底，而是**有意的降级开关**：
+    #   精排要额外一次网络调用，出问题时能一键关掉，
+    #   比去改代码注释掉一段 try 快得多。
+    rerank_model: str = "bge-reranker-v2-m3"
+    rerank_timeout: float = 15.0
+
     # ── 向量库 Milvus（S12-3）───────────────────────────
     # 字段名照真实项目：MILVUS_URI / MILVUS_TOKEN。
     #
