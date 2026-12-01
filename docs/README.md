@@ -21,6 +21,7 @@
 | [step-13.md](step-13.md) | S12-4 · 检索层：召回 + 精排（带评测数字） | ✅ |
 | [step-14.md](step-14.md) | S12-5 · 接进 agent：search_docs 工具 | ✅ |
 | [step-15.md](step-15.md) | S8-1 · 界面打磨：把出处显示出来 | ✅ |
+| [../ACCEPTANCE.md](../ACCEPTANCE.md) | **验收手册**：照着问 8 道题，逐条判过/不过（放在仓库根，不进知识库） | ✅ |
 
 > 看代码之前先翻 [`s1-code-map.md`](s1-code-map.md)。
 > 它把"从浏览器到模型再回来"的路径画成一张图，
