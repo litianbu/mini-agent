@@ -194,7 +194,7 @@ curl localhost:8787/api/health                                 # 看 db 字段
 | S5 | 会话持久化 | 存进 MySQL、恢复会话、会话列表 | 半天 | ✅ 完成 |
 | S6 | 上下文管理 | 裁剪 vs 摘要、token 估算 | 半天 | ✅ 完成（L0 主动跳过） |
 | S7 | HTTP 加固 | 超时、限流、错误码、取消传播 | 半天 | ✅ 完成 |
-| S8 | 界面打磨 | 工具调用可视化、Markdown 渲染 | 1 天 | 待做 |
+| S8 | 界面打磨 | 工具调用可视化、Markdown 渲染、出处展示 | 1 天 | 🟡 进行中（S8-1 出处展示 ✅） |
 | S9 | 子 agent + 多模型 | 任务委派、模型路由 | 1 天 | 待做 |
 | S10 | MCP | stdio 协议、外部工具接入 | 1 天 | ✅ 完成（S10-4 跳过） |
 | S11 | 评测集 | 10 个固定用例、回归验证 | 半天 | 🟡 部分（RAG 检索 10 题已做） |
@@ -231,12 +231,13 @@ curl localhost:8787/api/health                                 # 看 db 字段
 ## 八、现在在哪
 
 **S1～S7、S10、S12 全部已完成**（RAG 这条线：切分 → 向量化 → 落库 → 检索 → 接进 agent）。
-S8（界面打磨）、S9（子 agent）、S11（评测集扩容）待做。
+S8 进行中（S8-1 出处展示已完成，工具调用可视化此前已有）。S9（子 agent）、S11（评测集扩容）待做。
 
 - 前端 <http://localhost:5180>
 - 后端 <http://127.0.0.1:8787>，API 文档在 `/docs`
 - 数据库 `mini_agent`（建表：`uv run python -m app.core.database`）
-- **7 个工具**：`glob` / `grep` / `read_file` / `edit` / `write_file` / `bash`
+- **8 个工具**：`glob` / `grep` / `read_file` / `edit` / `write_file` / `bash`
+  / `search_docs`（查笔记）
   + `mcp__weather__get_weather`（来自 MCP）
 
 ### 一步步做了什么
@@ -257,6 +258,7 @@ S8（界面打磨）、S9（子 agent）、S11（评测集扩容）待做。
 | S12-3 | [step-12](step-12.md) | Milvus：库表两层、先删后插、flush 才可见 |
 | S12-4 | [step-13](step-13.md) | 召回 + rerank、失败降级、10 题评测 |
 | S12-5 | [step-14](step-14.md) | search_docs 工具、描述即路由、输出限长 |
+| S8-1 | [step-15](step-15.md) | 出处展示：可追溯、解析约定格式、解析不出退回原文 |
 
 ### 实测数据（决定后续阈值的依据）
 

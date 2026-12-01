@@ -35,6 +35,7 @@ import { Markdown } from "../components/Markdown";
 import { useSession } from "../api/client";
 import { useActiveSession } from "../context/activeSession";
 import { useChatStream } from "../hooks/useChatStream";
+import { collectCitations, groupBySource, parseCitations } from "../lib/citations";
 import type { Bubble, StoredMessage, ToolStep } from "../types";
 
 const STATUS_TAG = {
@@ -136,9 +137,55 @@ export function toBubbles(messages: StoredMessage[] | undefined): Bubble[] {
   return bubbles;
 }
 
+/**
+ * search_docs 的结果别整段贴原文。
+ *
+ * 那 300 字里大半是正文，用户真正想知道的是"查到了哪几段"。
+ * 所以这里换一种画法：书名号样式的文件名 + 章节路径，
+ * 原文仍然可以点开看（排查"检索到底返回了什么"时还要用）。
+ *
+ * 解析不出出处时（工具报错、或后端换了格式）退回原来的裸文本 ——
+ * 宁可难看，也不能让内容凭空消失。
+ */
+function CiteHits({ output }: { output: string }) {
+  const cites = parseCitations(output);
+
+  if (cites.length === 0) {
+    return (
+      <Typography.Text className="msg-out">
+        {output.slice(0, 300)}
+        {output.length > 300 ? "…" : ""}
+      </Typography.Text>
+    );
+  }
+
+  return (
+    <Flex vertical gap={4} className="msg-hits">
+      {cites.map((c) => (
+        <Flex key={`${c.source}-${c.heading}`} gap={6} align="baseline">
+          <Tag className="msg-hit-tag">{c.source}</Tag>
+          <span className="msg-hit-h">{c.heading}</span>
+        </Flex>
+      ))}
+      <details className="msg-hit-raw">
+        <summary>看原始输出</summary>
+        <Typography.Text className="msg-out">
+          {output.slice(0, 300)}
+          {output.length > 300 ? "…" : ""}
+        </Typography.Text>
+      </details>
+    </Flex>
+  );
+}
+
 /** 一条消息。用户的和助手的长得不一样，这是"谁在说话"最直观的提示。 */
 function Message({ bubble }: { bubble: Bubble }) {
   const isUser = bubble.role === "user";
+
+  // 这次回答引用了哪几篇笔记 —— 不展开工具卡片也要能看见。
+  // 用户消息永远没有。
+  const cites = isUser ? [] : collectCitations(bubble.tools);
+  const groups = groupBySource(cites);
 
   // 助手这条还没吐任何东西时不要占位（刚发的请求还在等第一帧）
   const empty =
@@ -185,15 +232,19 @@ function Message({ bubble }: { bubble: Bubble }) {
                         <Typography.Text type="secondary" className="msg-arg">
                           {t.arguments}
                         </Typography.Text>
-                        {t.done && (
-                          <Typography.Text
-                            className="msg-out"
-                            style={{ color: t.ok ? undefined : "#ff7875" }}
-                          >
-                            {t.output.slice(0, 300)}
-                            {t.output.length > 300 ? "…" : ""}
-                          </Typography.Text>
-                        )}
+                        {t.done &&
+                          (t.name === "search_docs" ? (
+                            // 检索结果画出处，不贴原文
+                            <CiteHits output={t.output} />
+                          ) : (
+                            <Typography.Text
+                              className="msg-out"
+                              style={{ color: t.ok ? undefined : "#ff7875" }}
+                            >
+                              {t.output.slice(0, 300)}
+                              {t.output.length > 300 ? "…" : ""}
+                            </Typography.Text>
+                          ))}
                       </Flex>
                     ),
                   }))}
@@ -202,6 +253,27 @@ function Message({ bubble }: { bubble: Bubble }) {
             )}
 
             {bubble.text && <Markdown>{bubble.text}</Markdown>}
+
+            {/*
+              回答的出处。
+              为什么放在正文下面而不是塞进工具卡片：
+              用户读到某句结论时想立刻知道"哪来的"，让他先展开工具卡片
+              再翻一遍，等于没有出处。
+              同一篇笔记的多段章节合并成一行，避免一次回答列十几行。
+            */}
+            {groups.length > 0 && (
+              <div className="msg-cites">
+                <span className="msg-cites-head">
+                  参考来源 · {groups.length} 篇 / {cites.length} 段
+                </span>
+                {groups.map((g) => (
+                  <div key={g.source} className="msg-cite">
+                    <Tag className="msg-hit-tag">{g.source}</Tag>
+                    <span className="msg-hit-h">{g.headings.join(" ｜ ")}</span>
+                  </div>
+                ))}
+              </div>
+            )}
           </>
         )}
       </div>

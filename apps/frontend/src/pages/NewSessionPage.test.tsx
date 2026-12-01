@@ -162,3 +162,163 @@ describe("新会话拿到 id 后要改地址栏", () => {
     });
   });
 });
+
+/**
+ * S8-1：出处展示。
+ *
+ * 为什么要测"渲染"而不只测解析函数：
+ *   解析对了但没画出来，等于没做。而且这里有两条渲染路径
+ *   （工具卡片里的命中列表 / 气泡底部的参考来源），
+ *   任何一条漏掉，用户都看不见出处。
+ */
+describe("出处展示", () => {
+  it("检索结果要显示成出处，正文下面有「参考来源」", async () => {
+    // 一轮工具调用在库里是三条记录，界面要还原成一个气泡
+    const detail = {
+      id: 1,
+      title: "限流",
+      messages: [
+        {
+          id: 1,
+          role: "user",
+          content: "限流是怎么实现的？",
+          reasoning: null,
+          tool_calls: null,
+          tool_call_id: null,
+          created_at: "",
+        },
+        {
+          id: 2,
+          role: "assistant",
+          content: "",
+          reasoning: null,
+          tool_calls: JSON.stringify([
+            {
+              id: "call_1",
+              type: "function",
+              function: { name: "search_docs", arguments: '{"query":"限流"}' },
+            },
+          ]),
+          tool_call_id: null,
+          created_at: "",
+        },
+        {
+          id: 3,
+          role: "tool",
+          content:
+            "[1] step-08.md · 第八步：HTTP 加固 > 一、限流\n同一个会话同时只能跑一个请求。",
+          reasoning: null,
+          tool_calls: null,
+          tool_call_id: "call_1",
+          created_at: "",
+        },
+        {
+          id: 4,
+          role: "assistant",
+          content: "限流用的是会话级互斥锁。",
+          reasoning: null,
+          tool_calls: null,
+          tool_call_id: null,
+          created_at: "",
+        },
+      ],
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (String(url).includes("/api/sessions/1")) {
+          return { ok: true, json: async () => detail } as Response;
+        }
+        return { ok: false, status: 404, json: async () => ({}) } as Response;
+      }),
+    );
+
+    renderAt("/sessions/1");
+
+    // 正文照常渲染
+    await waitFor(() => {
+      expect(screen.getByText("限流用的是会话级互斥锁。")).toBeTruthy();
+    });
+
+    const text = document.body.textContent ?? "";
+
+    // ① 气泡底部的"参考来源"小结 —— 不展开工具卡片也要能看见
+    expect(text).toContain("参考来源");
+    expect(text).toContain("1 篇 / 1 段");
+
+    // ② 文件名和章节都要出现（工具卡片 + 小结各一次，所以用 getAllByText）
+    expect(screen.getAllByText("step-08.md").length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/第八步：HTTP 加固 > 一、限流/).length).toBeGreaterThan(0);
+  });
+
+  it("不是 search_docs 的工具不该冒出「参考来源」", async () => {
+    const detail = {
+      id: 1,
+      title: "读文件",
+      messages: [
+        {
+          id: 1,
+          role: "user",
+          content: "看下配置文件",
+          reasoning: null,
+          tool_calls: null,
+          tool_call_id: null,
+          created_at: "",
+        },
+        {
+          id: 2,
+          role: "assistant",
+          content: "",
+          reasoning: null,
+          tool_calls: JSON.stringify([
+            {
+              id: "call_1",
+              type: "function",
+              function: { name: "read_file", arguments: '{"path":"a.md"}' },
+            },
+          ]),
+          tool_call_id: null,
+          created_at: "",
+        },
+        {
+          id: 3,
+          role: "tool",
+          // grep/read_file 的输出里也有文件路径，但不是"引用出处"
+          content: "a.md:12: [1] 看起来像出处的行",
+          reasoning: null,
+          tool_calls: null,
+          tool_call_id: "call_1",
+          created_at: "",
+        },
+        {
+          id: 4,
+          role: "assistant",
+          content: "看过了。",
+          reasoning: null,
+          tool_calls: null,
+          tool_call_id: null,
+          created_at: "",
+        },
+      ],
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (String(url).includes("/api/sessions/1")) {
+          return { ok: true, json: async () => detail } as Response;
+        }
+        return { ok: false, status: 404, json: async () => ({}) } as Response;
+      }),
+    );
+
+    renderAt("/sessions/1");
+
+    await waitFor(() => {
+      expect(screen.getByText("看过了。")).toBeTruthy();
+    });
+
+    expect(document.body.textContent ?? "").not.toContain("参考来源");
+  });
+});

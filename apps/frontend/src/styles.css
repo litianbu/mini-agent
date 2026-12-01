@@ -271,6 +271,67 @@ body {
   white-space: pre-wrap;
 }
 
+/* ── 出处（S8-1）──────────────────────────────────────
+   RAG 的价值有一半在可追溯：用户要能看出"这句话来自哪篇笔记"。
+   视觉上刻意做得比正文淡 —— 它是"证据"，不是"内容"，
+   抢了正文的注意力就本末倒置了。 */
+
+/* 工具卡片里：每条命中一段 */
+.msg-hits {
+  margin-top: 2px;
+}
+
+/* 文件名用等宽字体 + 方框，一眼认出"这是一个文件"而不是一句话 */
+.msg-hit-tag {
+  margin: 0;
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: rgba(255, 255, 255, 0.75);
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+/* 章节路径 */
+.msg-hit-h {
+  font-size: 12px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+/* "看原始输出"：默认收起，排查检索问题时才展开 */
+.msg-hit-raw {
+  margin-top: 2px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.4);
+}
+
+.msg-hit-raw > summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+/* 气泡底部的"参考来源"小结 */
+.msg-cites {
+  margin-top: 10px;
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  /* 虚线分隔：和正文连着，但不属于正文 */
+  border-top: 1px dashed rgba(255, 255, 255, 0.1);
+}
+
+.msg-cites-head {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.4);
+}
+
+.msg-cite {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
 /* ── Markdown 正文 ─────────────────────────────────────
    antd 的 reset 把标题、列表的默认样式都清了，
    所以这里要把它们一条条补回来，否则渲染出来是"没有层次的纯文字"。 */
