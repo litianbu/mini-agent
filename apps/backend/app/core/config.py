@@ -126,6 +126,18 @@ class Settings(BaseSettings):
     rerank_model: str = "bge-reranker-v2-m3"
     rerank_timeout: float = 15.0
 
+    # ── query 改写（S13-1）──────────────────────────────
+    # 检索之前先问一次模型："这句话该用什么姿势去查？"
+    #
+    # 默认**关**，理由是它要多一次模型调用（多 0.5~2 秒）。
+    # 开不开不靠感觉，由评测数据决定 —— 具体的对比数字见 docs/step-16.md。
+    # 想试用：在 .env 里加 QUERY_REWRITE=true
+    query_rewrite: bool = False
+    # 最多产出几条额外查询。2 条够用了：
+    #   3 条以上收益递减，而且 rerank 的候选池会明显变大
+    query_rewrite_max: int = 2
+    rewrite_timeout: float = 10.0
+
     # ── 向量库 Milvus（S12-3）───────────────────────────
     # 字段名照真实项目：MILVUS_URI / MILVUS_TOKEN。
     #

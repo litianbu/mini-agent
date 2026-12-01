@@ -87,6 +87,7 @@ async def real_deltas(
     """真模型：POST + SSE，边收边吐。"""
     url = f"{settings.llm_base_url.rstrip('/')}/chat/completions"
 
+    print('messages', messages)
     # 拿工具清单要 await（可能要去问 MCP 服务器），
     # 组装 payload 是纯函数的活 —— 分开做
     payload = build_payload(messages, model=model, tools=await schemas())

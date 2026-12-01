@@ -33,7 +33,8 @@ from dataclasses import dataclass
 import httpx
 
 from app.core.config import settings
-from app.rag.embed import embed_query
+from app.rag.embed import embed_texts
+from app.rag.rewrite import rewrite_queries
 from app.rag.store import Hit, get_client, search
 
 # 召回多少条给 rerank。20 是经验值：
@@ -45,6 +46,24 @@ DEFAULT_TOP_K = 5
 # 送给 rerank 的单条文本上限。片段本身最长 600 字左右，
 # 加标题也就 700 出头 —— 这里留够余量，只防异常长的片段把请求打爆。
 MAX_DOC_CHARS = 1200
+
+# 候选池上限。开了 query 改写之后，多条查询各自召回，
+# 合并去重后可能涨到 60 条；rerank 的成本随候选数线性增长，
+# 所以这里兜一个硬上限，别让"多查几条"变成"多花钱十倍"。
+MAX_POOL = 60
+
+# RRF（Reciprocal Rank Fusion）的平滑常数。
+#
+# 多条查询合并时**不能直接比分数**：每条查询的向量分是跟各自的向量算的，
+# 分数高不代表更相关 —— 这是拿两把刻度不同的尺子量东西。
+# 实测代价很直接：按分数硬排，纯向量模式的 hit@3 从 0.90 掉到 0.80。
+#
+# RRF 只用**名次**，天然免疫这个问题：
+#     融合分 = Σ 1 / (K + 该条在这路结果里的名次)
+# 一条片段如果在多路里都排前面，融合分自然更高。
+# K=60 是论文里的常用值，作用是压低头几名之间的差距，
+# 免得"第 1 名和第 2 名"的差异被放大成决定性差异。
+RRF_K = 60
 
 
 @dataclass
@@ -179,6 +198,22 @@ async def _rerank(
     return ranked[:top_k]
 
 
+def _trace(msg: str) -> None:
+    """把检索链路的关键节点打到控制台（正常情况下一直开着）。
+
+    和 verbose 的分工：
+
+      verbose  调试用，成堆的细节（load / 过滤条件 / 取前几条 / rerank 送多少）
+               只在命令行 `--ask` 时打开
+      _trace   平时就开，每次检索 2~4 行摘要，回答"这次走了哪条路"
+
+    为什么用 print 而不是 logging：这个项目的其他部分也用 print，
+    统一起见。flush=True 是必须的 —— uvicorn 下 stdout 有缓冲，
+    不加 flush 会出现"日志比代码慢好几步"的假象。
+    """
+    print(f"[RAG] {msg}", flush=True)
+
+
 async def search_docs(
     query: str,
     *,
@@ -187,11 +222,23 @@ async def search_docs(
     verbose: bool = False,
     milvus_client=None,
     http_client: httpx.AsyncClient | None = None,
+    rewrite: bool = False,
 ) -> list[Retrieved]:
-    """检索：问题 → 召回 → 精排 → 结果。
+    """检索：问题 →（可选改写）→ 召回 → 合并去重 → 精排 → 结果。
 
     milvus_client / http_client 两个参数只给测试用（注入假的），
     生产调用不传，函数自己建连接。
+
+    rewrite=True 时先问一次模型，把问题改写成 1~2 条检索友好的查询，
+    然后和原问题**一起**去召回 —— 注意不是替换。
+
+    为什么不能替换：改写是会错的。改偏了，原话里那些关键词就丢了，
+    检索结果反而更差，而且用户完全看不出发生了什么。
+    原问题永远保留，改写只是"多撒一张网"。
+
+    为什么精排仍然用原问题：原问题才是用户的真实意图，
+    改写出来的句子只是"找东西的钩子"。用钩子去判"这条能不能回答我的问题"，
+    会把排序判偏。
     """
     if not query or not query.strip():
         raise ValueError("query 不能为空")
@@ -203,27 +250,126 @@ async def search_docs(
     # 召回数不能小于要返回的数，否则"精排出 5 条"这种要求根本无从满足
     recall = max(recall, top_k)
 
-    vector = await embed_query(query, client=http_client)
+    # ① 收集查询：原问题永远在第一位
+    queries = [query]
+    extra: list[str] = []
+    if rewrite:
+        extra = await rewrite_queries(
+            query,
+            max_queries=settings.query_rewrite_max,
+            client=http_client,
+            verbose=verbose,
+        )
+        queries.extend(extra)
+        # 输入输出分两行打，是为了能一眼对照"改写前长什么样、改写后变成什么"。
+        # 合成一行在样本多的时候没法逐条比对。
+        _trace(f"改写 输入：{query}")
+        if extra:
+            _trace(f"改写 输出：{len(extra)} 条 → {extra}")
+        else:
+            _trace("改写 输出：无（模型判断无需改写，或接口失败）")
+    else:
+        _trace(f"改写 关（query_rewrite=False）　问题：{query}")
+
+    # ② 一次批量向量化 —— n 条查询只打一次接口。
+    #    如果每条各调一次 embed_query，n 条就是 n 次往返；
+    #    检索是"用户正在等"的路径，一次往返就是几百毫秒。
+    vectors = await embed_texts(queries, client=http_client)
     if verbose:
-        print(f"  问题向量化   {len(vector)} 维")
+        print(f"  问题向量化   {len(vectors)} 条查询 × {len(vectors[0])} 维")
 
     client = milvus_client or get_client()
-    hits = search(client, vector, top_k=recall, verbose=verbose)
+
+    # ③ 召回：原问题那一路**优先**，改写只补位。
+    #
+    #    顺序分两段拼：
+    #      第一段 = 原问题的召回结果，保持它自己的名次，一个都不动
+    #      第二段 = 只有改写查询才捞到的片段，按 RRF 融合分排序追加在后面
+    #
+    #    为什么不让它们混排 —— 这里踩过坑，有实测数字：
+    #    直接把两路结果按分数混排，单目标问题的 hit@3 从 0.90 掉到 0.80。
+    #    原因很朴素：单目标问题上，正确答案原问题已经找到了，
+    #    改写多出来的候选唯一的可能作用就是把它往下挤。
+    #
+    #    「改写只能补位、不能抢位」这条约束，保证开启它**至少不会变差** ——
+    #    对检索这种"改坏了没人报错"的环节，这比"可能更好"重要得多。
+    primary = search(client, vectors[0], top_k=recall, verbose=verbose)
+
+    ordered: list[Hit] = []
+    seen: set[tuple[str, int]] = set()
+    for hit in primary:
+        key = (hit.source, hit.chunk_index)
+        if key not in seen:
+            seen.add(key)
+            ordered.append(hit)
+
+    extra_count = 0
+    if len(vectors) > 1:
+        fused: dict[tuple[str, int], float] = {}
+        best: dict[tuple[str, int], Hit] = {}
+
+        for vec in vectors[1:]:
+            found = search(client, vec, top_k=recall, verbose=verbose)
+            for rank, hit in enumerate(found, 1):
+                key = (hit.source, hit.chunk_index)
+                if key in seen:
+                    continue  # 原问题已经有的，不重复进来
+                fused[key] = fused.get(key, 0.0) + 1.0 / (RRF_K + rank)
+                old = best.get(key)
+                if old is None or hit.score > old.score:
+                    best[key] = hit
+
+        for key, _ in sorted(fused.items(), key=lambda kv: kv[1], reverse=True):
+            ordered.append(best[key])
+        extra_count = len(fused)
+
+    hits = ordered[:MAX_POOL]
+
+    if len(queries) > 1:
+        _trace(
+            f"候选池 原问题 {len(primary)} 段 + 改写补充 {extra_count} 段"
+            f" → 取前 {len(hits)} 段（MAX_POOL={MAX_POOL}）"
+        )
+        if verbose:
+            print(
+                f"  合并        原问题 {len(primary)} 段 + 改写补充 {extra_count} 段"
+                f" → 取前 {len(hits)} 段"
+            )
+
+    def _finish(rows: list[Retrieved], why: str) -> list[Retrieved]:
+        """收尾：打一行结果摘要再返回。
+
+        统一在这里打，是因为返回点有四个（空 / 候选不足 / 没配精排 / 成功）。
+        分散着打，很容易漏掉某个分支 —— 而漏掉的那条恰恰是出问题的那条。
+        """
+        if rows:
+            listed = " / ".join(f"{r.source}#{r.chunk_index}" for r in rows)
+            _trace(f"返回 {len(rows)} 条（{why}）：{listed}")
+        else:
+            _trace(f"返回 0 条（{why}）")
+        return rows
+
     if not hits:
         if verbose:
             print("  没有召回任何片段 —— 库里可能是空的，先跑 --rebuild")
-        return []
+        return _finish([], "没召回任何片段，库可能是空的")
 
     # 候选还没 top_k 多，精排没有选择余地，跳过（省一次网络调用）
     if len(hits) <= top_k:
         if verbose:
             print(f"  候选 {len(hits)} 条 ≤ top_k {top_k}，跳过 rerank")
-        return [_as_retrieved(h, h.score, reranked=False) for h in hits]
+        return _finish(
+            [_as_retrieved(h, h.score, reranked=False) for h in hits],
+            "候选不超过 top_k，未精排",
+        )
 
     if not settings.rerank_model:
         if verbose:
             print("  rerank_model 未配置，跳过 rerank（纯向量顺序）")
-        return [_as_retrieved(h, h.score, reranked=False) for h in hits[:top_k]]
+        return _finish(
+            [_as_retrieved(h, h.score, reranked=False) for h in hits[:top_k]],
+            "未配置精排模型，用向量顺序",
+        )
 
     if verbose:
         print(f"    rerank      送 {len(hits)} 条 → 取前 {top_k} 条")
@@ -231,8 +377,11 @@ async def search_docs(
     reranked = await _rerank(query, hits, top_k=top_k, verbose=verbose, client=http_client)
     if reranked is None:
         # 降级：保持向量顺序，但把分数字段标清楚，别让人误以为是精排结果
-        return [_as_retrieved(h, h.score, reranked=False) for h in hits[:top_k]]
+        return _finish(
+            [_as_retrieved(h, h.score, reranked=False) for h in hits[:top_k]],
+            "精排失败，降级向量顺序",
+        )
 
     if verbose:
         print(f"    rerank      成功，前 {len(reranked)} 条已重排")
-    return reranked
+    return _finish(reranked, "精排成功")

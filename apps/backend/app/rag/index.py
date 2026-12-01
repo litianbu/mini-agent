@@ -132,6 +132,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ask", metavar="问题", help="完整检索：召回 + 精排")
     parser.add_argument("--docs-dir", type=Path, default=DEFAULT_DOCS_DIR, help="文档目录")
     parser.add_argument("--top-k", type=int, default=5, help="检索返回条数")
+    parser.add_argument(
+        "--rewrite",
+        action="store_true",
+        help="开启 query 改写（原问题 + 改写并行召回），用于对比效果",
+    )
     args = parser.parse_args(argv)
 
     if not any([args.init, args.rebuild, args.count, args.search, args.ask, args.file]):
@@ -194,7 +199,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.ask:
         print(f"\n问：{args.ask}")
         t0 = time.perf_counter()
-        got = asyncio.run(search_docs(args.ask, top_k=args.top_k, verbose=True))
+        got = asyncio.run(
+            search_docs(
+                args.ask,
+                top_k=args.top_k,
+                verbose=True,
+                rewrite=args.rewrite,
+            )
+        )
         print(f"\n  用时 {time.perf_counter() - t0:.2f}s")
         if not got:
             print("  没有命中 —— 库里可能是空的，先跑 --rebuild")

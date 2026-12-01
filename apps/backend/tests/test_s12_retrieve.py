@@ -11,6 +11,9 @@
 而且症状都很像"AI 突然变笨了"，不测就得靠猜。
 
 全部离线：embed_query 被替换，Milvus 是假的，rerank 走 MockTransport。
+
+注意（S13-1 起）：检索层改成批量向量化接口 embed_texts，
+本文件替换的也是它 —— 不再是 embed_query。
 """
 
 from __future__ import annotations
@@ -101,12 +104,16 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def _fake_embed(monkeypatch: pytest.MonkeyPatch) -> None:
-    """检索只需要一个向量，不需要真打接口。"""
+    """检索只需要向量，不需要真打接口。
 
-    async def fake_embed(text: str, *, client=None) -> list[float]:
-        return [0.1] * DIM
+    S13-1 之后检索层改用**批量**接口（多条查询一次编码，见 retrieve.py），
+    所以这里替换的是 embed_texts，而不是 embed_query。
+    """
 
-    monkeypatch.setattr(R, "embed_query", fake_embed)
+    async def fake_embed(texts: list[str], **kwargs) -> list[list[float]]:
+        return [[0.1] * DIM for _ in texts]
+
+    monkeypatch.setattr(R, "embed_texts", fake_embed)
 
 
 # ── 正常路径 ─────────────────────────────────────────────

@@ -46,6 +46,16 @@ type Message = dict[str, Any]
 MAX_ROUNDS = 8
 
 
+def _arg_brief(arguments: str, limit: int = 110) -> str:
+    """把工具参数压成一行够看的摘要。
+
+    日志的目的只有一个：让人能对上"模型这次传了什么"。
+    完整的 JSON 会换行、会很长，反而看不清重点。
+    """
+    text = " ".join((arguments or "").split())
+    return text if len(text) <= limit else text[:limit] + "…"
+
+
 class _Accumulator:
     """把流式碎片拼成完整的工具调用。
 
@@ -163,6 +173,7 @@ async def chat(
 
                 # ── 没有工具调用 → 这次回答就结束了 ──────────────
                 if not acc:
+                    print(f"[循环] 第 {rounds} 轮 → 模型直接回答，结束", flush=True)
                     break
 
                 calls = acc.result()
@@ -186,6 +197,21 @@ async def chat(
                 )
 
                 # ② 逐个执行，结果作为 role="tool" 的消息塞回去
+                #
+                # 这两行日志只回答一个问题：「一次提问为什么调了 N 次工具」。
+                # 是**模型自己拆的** —— 它在同一轮里发了多个 tool_calls，
+                # 不是我们的代码拆的。没有这行日志，日志里只会看到两条
+                # search_docs，很容易误以为是检索层把一个问题拆成了两次。
+                print(
+                    f"[循环] 第 {rounds} 轮 → 模型要求调用 {len(calls)} 个工具",
+                    flush=True,
+                )
+                for idx, call in enumerate(calls, 1):
+                    print(
+                        f"[循环]   {idx}. {call['name']}({_arg_brief(call['arguments'])})",
+                        flush=True,
+                    )
+
                 for call in calls:
                     # 开始调用工具
                     yield ToolCallEvent(

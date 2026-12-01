@@ -56,12 +56,14 @@ def judge(hits, must: list[str]) -> int | None:
     return None
 
 
-async def run_round(items: list[dict], *, top_k: int, recall: int, label: str) -> list[dict]:
+async def run_round(
+    items: list[dict], *, top_k: int, recall: int, label: str, rewrite: bool = False
+) -> list[dict]:
     """跑一轮，返回每题的结果。"""
     results: list[dict] = []
     t0 = time.perf_counter()
     for item in items:
-        hits = await search_docs(item["q"], top_k=top_k, recall=recall)
+        hits = await search_docs(item["q"], top_k=top_k, recall=recall, rewrite=rewrite)
         rank = judge(hits, item["must"])
         top1 = hits[0].source if hits else "（空）"
         results.append({"rank": rank, "top1": top1, "item": item})
@@ -85,16 +87,21 @@ async def main() -> int:
     parser.add_argument("--recall", type=int, default=20, help="召回多少条再精排")
     parser.add_argument("--qa", type=Path, default=QA_PATH, help="评测集路径")
     parser.add_argument("--no-rerank", action="store_true", help="只跑向量模式")
+    parser.add_argument(
+        "--rewrite", action="store_true", help="开启 query 改写（多查询召回）"
+    )
     args = parser.parse_args()
 
     items = load_qa(args.qa)
     model = settings.rerank_model
     print(f"评测集 {len(items)} 题   top_k={args.top_k}   recall={args.recall}")
-    print(f"精排模型 {model or '（未配置）'}\n")
+    print(f"精排模型 {model or '（未配置）'}   query 改写 {'开' if args.rewrite else '关'}\n")
 
     print("── 模式 A：纯向量（不精排）" + "─" * 20)
     settings.rerank_model = ""
-    plain = await run_round(items, top_k=args.top_k, recall=args.recall, label="纯向量")
+    plain = await run_round(
+        items, top_k=args.top_k, recall=args.recall, label="纯向量", rewrite=args.rewrite
+    )
     hit_a, mrr_a = metrics(plain, top_k=args.top_k)
 
     if args.no_rerank or not model:
@@ -103,7 +110,9 @@ async def main() -> int:
 
     print("── 模式 B：召回 + 精排" + "─" * 22)
     settings.rerank_model = model
-    reranked = await run_round(items, top_k=args.top_k, recall=args.recall, label="精排")
+    reranked = await run_round(
+        items, top_k=args.top_k, recall=args.recall, label="精排", rewrite=args.rewrite
+    )
     hit_b, mrr_b = metrics(reranked, top_k=args.top_k)
 
     print("── 对比 " + "─" * 33)

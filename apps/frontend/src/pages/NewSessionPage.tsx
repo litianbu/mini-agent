@@ -35,7 +35,11 @@ import { Markdown } from "../components/Markdown";
 import { useSession } from "../api/client";
 import { useActiveSession } from "../context/activeSession";
 import { useChatStream } from "../hooks/useChatStream";
-import { collectCitations, groupBySource, parseCitations } from "../lib/citations";
+import {
+  collectCitations,
+  groupBySource,
+  parseCitations,
+} from "../lib/citations";
 import type { Bubble, StoredMessage, ToolStep } from "../types";
 
 const STATUS_TAG = {
@@ -181,12 +185,13 @@ function CiteHits({ output }: { output: string }) {
 /** 一条消息。用户的和助手的长得不一样，这是"谁在说话"最直观的提示。 */
 function Message({ bubble }: { bubble: Bubble }) {
   const isUser = bubble.role === "user";
-
+  console.log("bubble", bubble.tools);
   // 这次回答引用了哪几篇笔记 —— 不展开工具卡片也要能看见。
   // 用户消息永远没有。
   const cites = isUser ? [] : collectCitations(bubble.tools);
+  console.log("cites", cites);
   const groups = groupBySource(cites);
-
+  console.log("groups", groups);
   // 助手这条还没吐任何东西时不要占位（刚发的请求还在等第一帧）
   const empty =
     !isUser && !bubble.text && !bubble.reasoning && bubble.tools.length === 0;
@@ -219,7 +224,9 @@ function Message({ bubble }: { bubble: Bubble }) {
               <details className="msg-tools">
                 <summary>
                   工具调用 {bubble.tools.length} 个
-                  <span className="msg-tools-state">{toolSummary(bubble.tools)}</span>
+                  <span className="msg-tools-state">
+                    {toolSummary(bubble.tools)}
+                  </span>
                 </summary>
 
                 <Timeline
@@ -341,7 +348,10 @@ function ChatView({
           {title || "新会话"}
         </Typography.Title>
         <Tag>{chat.model}</Tag>
-        <Tag color={STATUS_TAG[chat.status].color} style={{ marginInlineStart: "auto" }}>
+        <Tag
+          color={STATUS_TAG[chat.status].color}
+          style={{ marginInlineStart: "auto" }}
+        >
           {STATUS_TAG[chat.status].text}
         </Tag>
       </Flex>
@@ -360,7 +370,12 @@ function ChatView({
           )}
 
           {chat.error && (
-            <Alert type="error" showIcon message={chat.error} style={{ marginTop: 8 }} />
+            <Alert
+              type="error"
+              showIcon
+              message={chat.error}
+              style={{ marginTop: 8 }}
+            />
           )}
 
           {chat.meta && (
@@ -390,7 +405,11 @@ function ChatView({
               autoSize={{ minRows: 2, maxRows: 6 }}
               disabled={chat.busy}
             />
-            <Button type="primary" onClick={submit} disabled={chat.busy || !input.trim()}>
+            <Button
+              type="primary"
+              onClick={submit}
+              disabled={chat.busy || !input.trim()}
+            >
               发送
             </Button>
             <Button danger onClick={chat.stop} disabled={!chat.busy}>
@@ -423,7 +442,11 @@ export default function NewSessionPage() {
 
   if (sessionId !== undefined && error) {
     return (
-      <Flex align="center" justify="center" style={{ height: "100%", padding: 24 }}>
+      <Flex
+        align="center"
+        justify="center"
+        style={{ height: "100%", padding: 24 }}
+      >
         <Alert
           type="error"
           showIcon

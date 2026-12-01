@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ...core.config import settings
 from ...rag.retrieve import Retrieved, search_docs
 from .base import Tool
 
@@ -83,8 +84,13 @@ async def run_search_docs(args: dict[str, Any]) -> str:
         top_k = DEFAULT_TOP_K
     top_k = max(1, min(top_k, MAX_TOP_K))
 
+    # 工具层的边界日志：一行说明"模型这次传了什么"。
+    # 存在的意义是能和 [RAG] 那几行对上号 —— 没有这一行，
+    # 终端里只能看到检索细节，看不出这是 agent 第几轮、用什么问法触发的。
+    print(f"[工具] search_docs 被调用　query={query!r}　top_k={top_k}", flush=True)
+
     try:
-        hits = await search_docs(query, top_k=top_k)
+        hits = await search_docs(query, top_k=top_k, rewrite=settings.query_rewrite)
     except Exception as exc:  # noqa: BLE001 - 任何失败都要变成"可用的一句话"
         # ⚠️ 必须以「错误：」开头。loop.py 是靠这个前缀判断调用成败的：
         #   ok = not output.startswith(("错误：", "工具执行出错：", "拒绝执行："))
