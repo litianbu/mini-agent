@@ -1,7 +1,7 @@
 """工具注册表：模型能用的所有工具都在这。
 
-四个工具够用了：读、写、找、跑命令。
-想做更多（比如 edit_file 精确替换、web 搜索），在这里加一个 Tool 即可 ——
+读、写、改、找文件、找内容、查知识库、跑命令。
+想做更多（比如 web 搜索、子 agent），在这里加一个 Tool 即可 ——
 loop.py 一行都不用改。
 """
 
@@ -15,10 +15,19 @@ from ..mcp.registry import mcp_servers
 from .base import Tool
 from .edit import EDIT
 from .fs import GLOB_SEARCH, READ_FILE, WRITE_FILE
+from .kb import SEARCH_DOCS
 from .search import GREP
 from .shell import RUN_BASH
 
-ALL_TOOLS: list[Tool] = [READ_FILE, WRITE_FILE, EDIT, GLOB_SEARCH, GREP, RUN_BASH]
+ALL_TOOLS: list[Tool] = [
+    READ_FILE,
+    WRITE_FILE,
+    EDIT,
+    GLOB_SEARCH,
+    GREP,
+    SEARCH_DOCS,
+    RUN_BASH,
+]
 
 _BY_NAME: dict[str, Tool] = {tool.name: tool for tool in ALL_TOOLS}
 

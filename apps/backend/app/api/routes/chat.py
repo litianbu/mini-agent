@@ -65,7 +65,6 @@ async def post_chat(
         # 历史消息 + 这次提问，一起交给 agent
         history = await session_service.messages_for_llm(db, session_id)
         convo = [*history, {"role": "user", "content": body.question}]
-        print('convo 测试起来', convo)
         # 用户消息先落库（此时还不知道回答是什么）
         await session_service.add_message(db, session_id, "user", body.question)
     except Exception:

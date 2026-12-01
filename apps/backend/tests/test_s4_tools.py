@@ -28,18 +28,28 @@ def demo_file():
 
 
 @pytest.mark.asyncio
-async def test_six_tools_registered() -> None:
-    """本地工具是这六个。
+async def test_local_tools_registered() -> None:
+    """本地工具是这七个。
 
     S10 之后清单里还会混进 MCP 工具（`mcp__` 开头），
-    所以这里只校验本地那部分 —— 断言"等于六个"会误伤扩展。
+    所以这里只校验本地那部分 —— 断言"等于 N 个"会误伤扩展。
+    S12-5 加了 search_docs（查知识库），这一行随之更新：
+    工具清单变了就要改这里，这是**故意**的 —— 让"多出/少了工具"必须被看见。
     """
     names = {
         s["function"]["name"]
         for s in await schemas()
         if not s["function"]["name"].startswith("mcp__")
     }
-    assert names == {"read_file", "write_file", "edit", "glob", "grep", "bash"}
+    assert names == {
+        "read_file",
+        "write_file",
+        "edit",
+        "glob",
+        "grep",
+        "search_docs",
+        "bash",
+    }
 
 
 # ── grep ────────────────────────────────────────────────
