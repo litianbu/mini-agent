@@ -226,6 +226,27 @@ def _check_lengths(source: str, chunks: list[Chunk]) -> None:
             )
 
 
+def delete_source(client: MilvusClient, source: str) -> int | None:
+    """按 source 删掉这篇文档的全部片段，返回删除条数。
+
+    服务端不一定返回条数（版本/客户端不同结构不一样），拿不到就返回 None ——
+    调用方不要把 None 当成"一条都没删"。
+
+    为什么要单独一个函数：
+      save_source 里也"按 source 删"，但那里的删是**为了覆盖**，删完马上插新版；
+      而这里的删就是目的本身（这篇文档不该进知识库了）。
+      动作一样、语义不同，分开写各自好读，改一处也不会动到另一处。
+
+    什么时候需要它：
+      文件已经从 docs/ 移走，但库里的旧片段还在 ——
+      `--rebuild` 只处理目录里还在的文件，移走的那篇它管不到，只能手动删。
+      （见 index.py 里关于 --rebuild 的说明）
+    """
+    name = _collection_name()
+    result = client.delete(collection_name=name, filter=f"source == {_quote(source)}")
+    return result.get("delete_count") if isinstance(result, dict) else None
+
+
 def save_source(
     client: MilvusClient,
     source: str,
@@ -258,12 +279,11 @@ def save_source(
     _check_lengths(source, chunks)
 
     # 先删旧版本（同一 source）
-    deleted = client.delete(collection_name=name, filter=f"source == {_quote(source)}")
+    deleted = delete_source(client, source)
     if verbose:
-        n_del = deleted.get("delete_count") if isinstance(deleted, dict) else None
         print(
             "    先删旧版    "
-            + (f"{n_del} 条" if n_del is not None else "已发出（旧版本按 source 删除）")
+            + (f"{deleted} 条" if deleted is not None else "已发出（旧版本按 source 删除）")
         )
 
     rows: list[dict[str, Any]] = [

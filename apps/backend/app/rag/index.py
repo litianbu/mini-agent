@@ -15,12 +15,13 @@
     uv run python -m app.rag.index --rebuild     全量重灌（幂等）
     uv run python -m app.rag.index --rebuild --file s1-code-map.md   只灌这一篇
     uv run python -m app.rag.index --count       有多少条
+    uv run python -m app.rag.index --forget review-prompt-s6-2.md   删掉某一篇的全部片段
     uv run python -m app.rag.index --search "问题"   检索一次
 
 注意 --rebuild 不是"清空重建集合"：
   它逐篇覆盖（同一篇先删后插），所以：
     · 重复跑不会产生重复数据
-    · 删除某篇文档后，它的旧片段**不会**自动消失（要手动删）
+    · 删除某篇文档后，它的旧片段**不会**自动消失（要手动删，就是 --forget）
   这是有意的取舍：宁可残留，也不要一次手滑把 228 条全清掉。
 """
 
@@ -36,7 +37,15 @@ from ..core.config import settings
 from .chunk import split_markdown
 from .embed import embed_query, embed_texts
 from .retrieve import search_docs
-from .store import count, ensure_collection, flush, get_client, save_source, search
+from .store import (
+    count,
+    delete_source,
+    ensure_collection,
+    flush,
+    get_client,
+    save_source,
+    search,
+)
 
 # 仓库根目录：app/rag/index.py → [0]=app/rag [1]=app [2]=backend [3]=apps [4]=仓库根
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -128,6 +137,11 @@ def main(argv: list[str] | None = None) -> int:
         help="只处理这一篇（如 s1-code-map.md），不传则处理目录下全部",
     )
     parser.add_argument("--count", action="store_true", help="查看条数")
+    parser.add_argument(
+        "--forget",
+        metavar="文件名",
+        help="把某一篇文档的片段从库里删掉。文件已移出 docs/ 时用它 —— rebuild 只处理目录里还在的文件，管不到它",
+    )
     parser.add_argument("--search", metavar="问题", help="只用向量检索（不精排）")
     parser.add_argument("--ask", metavar="问题", help="完整检索：召回 + 精排")
     parser.add_argument("--docs-dir", type=Path, default=DEFAULT_DOCS_DIR, help="文档目录")
@@ -139,7 +153,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    if not any([args.init, args.rebuild, args.count, args.search, args.ask, args.file]):
+    if not any([
+        args.init,
+        args.rebuild,
+        args.count,
+        args.forget,
+        args.search,
+        args.ask,
+        args.file,
+    ]):
         parser.print_help()
         return 1
 
@@ -148,6 +170,27 @@ def main(argv: list[str] | None = None) -> int:
     if args.init:
         created = ensure_collection(client, verbose=True)
         print("\n集合" + ("已创建 ✓" if created else "已存在，跳过"))
+        return 0
+
+    if args.forget:
+        # 清语料用：文件已经移出 docs/，但库里的旧片段还在。
+        # 先删、再 flush、再数 —— 顺序不能改：
+        #   · 不 flush 就数，可能还是旧条数（Milvus 最终一致）
+        #   · 先数再删，看到的永远是"没少"
+        before = count(client)
+        deleted = delete_source(client, args.forget)
+        flush(client, verbose=True)
+        after = count(client)
+        print(f"\n删除 {args.forget}")
+        print("  删除条数    " + (f"{deleted} 条" if deleted is not None else "已发出（服务端未返回条数）"))
+        print(f"  库里条数    {before} → {after}")
+        if deleted is None and after == before:
+            # 服务端没给条数时，用 count 的变化兜底判断。
+            # 两条信息都没有，就别让人以为删成功了。
+            print(
+                "⚠️  条数没有变化，可能这篇文档本来就不在库里（或者删除还没生效）",
+                file=sys.stderr,
+            )
         return 0
 
     if args.rebuild or args.file:

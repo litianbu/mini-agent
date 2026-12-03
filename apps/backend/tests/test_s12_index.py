@@ -204,3 +204,43 @@ async def test_rebuild_only_missing_file_raises(docs_dir, fake_embed) -> None:
     """文件名写错要立刻报错，而不是静默"成功灌 0 条"。"""
     with pytest.raises(SystemExit):
         await index_mod.rebuild(FakeClient(), docs_dir, only="nope.md")
+
+
+# ── 清语料 ────────────────────────────────────────────
+
+
+def test_forget_删完必须flush再数(monkeypatch: pytest.MonkeyPatch) -> None:
+    """--forget 的顺序必须是「删 → flush → 数」。
+
+    这条钉的是清语料时最容易犯的错：
+      · 文件移出 docs/ 后，--rebuild 管不到它（只处理目录里还在的文件）
+        → 必须显式删，否则旧片段永远留在库里
+      · 删完不 flush 就数，条数可能还是旧的（Milvus 最终一致）
+        → 会让人以为"删了没用"
+    """
+    client = FakeClient()
+    monkeypatch.setattr(index_mod, "get_client", lambda: client)
+
+    code = index_mod.main(["--forget", "noise.md"])
+
+    assert code == 0
+    names = client.names()
+    # 注意：query 会出现两次（删之前数一次、删之后数一次），
+    # 所以要比的是**最后一次** query —— 用 index() 会拿到删之前那次。
+    last_query = max(i for i, n in enumerate(names) if n == "query")
+    assert names.index("delete") < names.index("flush") < last_query, (
+        "顺序必须是 删 → flush → 数（最后一次数在 flush 之后）"
+    )
+    assert dict(client.calls)["delete"]["filter"] == 'source == "noise.md"'
+
+
+def test_forget_打印条数变化(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    """要让人看见 "删了 N 条 / 库里 315 → 273"，否则删没删成只能靠猜。"""
+    client = FakeClient()
+    monkeypatch.setattr(index_mod, "get_client", lambda: client)
+
+    index_mod.main(["--forget", "noise.md"])
+
+    out = capsys.readouterr().out
+    assert "删除 noise.md" in out
+    assert "库里条数" in out

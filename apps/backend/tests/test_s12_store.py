@@ -19,6 +19,7 @@ from app.rag.store import (
     build_index_params,
     build_schema,
     count,
+    delete_source,
     ensure_collection,
     flush,
     save_source,
@@ -325,3 +326,28 @@ def test_count_verbose_shows_filter(capsys) -> None:
     """count 要说明"排除了软删除"，不然 228 和 240 的差异没法解释。"""
     count(FakeClient(count_rows=7), verbose=True)
     assert "is_deleted == false" in capsys.readouterr().out
+
+
+# ── 清语料：按 source 删（--forget 的底层）──────────────
+
+
+def test_delete_source_按文件名精确删() -> None:
+    """按 source 精确匹配，不是模糊匹配。
+
+    删数据的地方，"手滑多删一篇"不可恢复，所以过滤器必须是等号。
+    """
+    client = FakeClient()
+    # 假 client 的 delete 不返回条数，所以这里是 None（真实 Milvus 会返回）
+    assert delete_source(client, "noise.md") is None
+    assert dict(client.calls)["delete"]["filter"] == 'source == "noise.md"'
+
+
+def test_delete_source_引号要转义() -> None:
+    """和 save_source 用同一套转义规则。
+
+    两处不一致会出现"删不掉"的灵异现象：
+    插的时候转义了、删的时候没转义 → 过滤条件匹配不上 → 旧数据永远留着。
+    """
+    client = FakeClient()
+    delete_source(client, 'weird"name.md')
+    assert dict(client.calls)["delete"]["filter"] == 'source == "weird\\"name.md"'
