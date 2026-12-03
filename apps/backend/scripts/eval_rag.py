@@ -57,13 +57,21 @@ def judge(hits, must: list[str]) -> int | None:
 
 
 async def run_round(
-    items: list[dict], *, top_k: int, recall: int, label: str, rewrite: bool = False
+    items: list[dict],
+    *,
+    top_k: int,
+    recall: int,
+    label: str,
+    rewrite: bool = False,
+    hybrid: bool = False,
 ) -> list[dict]:
     """跑一轮，返回每题的结果。"""
     results: list[dict] = []
     t0 = time.perf_counter()
     for item in items:
-        hits = await search_docs(item["q"], top_k=top_k, recall=recall, rewrite=rewrite)
+        hits = await search_docs(
+            item["q"], top_k=top_k, recall=recall, rewrite=rewrite, hybrid=hybrid or None
+        )
         rank = judge(hits, item["must"])
         top1 = hits[0].source if hits else "（空）"
         results.append({"rank": rank, "top1": top1, "item": item})
@@ -90,17 +98,29 @@ async def main() -> int:
     parser.add_argument(
         "--rewrite", action="store_true", help="开启 query 改写（多查询召回）"
     )
+    parser.add_argument(
+        "--hybrid", action="store_true", help="开启关键词检索（BM25 + 向量 RRF 融合）"
+    )
     args = parser.parse_args()
 
     items = load_qa(args.qa)
     model = settings.rerank_model
     print(f"评测集 {len(items)} 题   top_k={args.top_k}   recall={args.recall}")
-    print(f"精排模型 {model or '（未配置）'}   query 改写 {'开' if args.rewrite else '关'}\n")
+    print(
+        f"精排模型 {model or '（未配置）'}   "
+        f"query 改写 {'开' if args.rewrite else '关'}   "
+        f"关键词检索 {'开' if args.hybrid else '关'}\n"
+    )
 
     print("── 模式 A：纯向量（不精排）" + "─" * 20)
     settings.rerank_model = ""
     plain = await run_round(
-        items, top_k=args.top_k, recall=args.recall, label="纯向量", rewrite=args.rewrite
+        items,
+        top_k=args.top_k,
+        recall=args.recall,
+        label="纯向量",
+        rewrite=args.rewrite,
+        hybrid=args.hybrid,
     )
     hit_a, mrr_a = metrics(plain, top_k=args.top_k)
 
@@ -111,7 +131,12 @@ async def main() -> int:
     print("── 模式 B：召回 + 精排" + "─" * 22)
     settings.rerank_model = model
     reranked = await run_round(
-        items, top_k=args.top_k, recall=args.recall, label="精排", rewrite=args.rewrite
+        items,
+        top_k=args.top_k,
+        recall=args.recall,
+        label="精排",
+        rewrite=args.rewrite,
+        hybrid=args.hybrid,
     )
     hit_b, mrr_b = metrics(reranked, top_k=args.top_k)
 

@@ -151,6 +151,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="开启 query 改写（原问题 + 改写并行召回），用于对比效果",
     )
+    parser.add_argument(
+        "--hybrid",
+        action="store_true",
+        help="开启关键词检索（BM25 + 向量 RRF 融合），用于对比效果",
+    )
     args = parser.parse_args(argv)
 
     if not any([
@@ -248,6 +253,7 @@ def main(argv: list[str] | None = None) -> int:
                 top_k=args.top_k,
                 verbose=True,
                 rewrite=args.rewrite,
+                hybrid=args.hybrid or None,
             )
         )
         print(f"\n  用时 {time.perf_counter() - t0:.2f}s")

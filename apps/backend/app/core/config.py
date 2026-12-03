@@ -138,6 +138,16 @@ class Settings(BaseSettings):
     query_rewrite_max: int = 2
     rewrite_timeout: float = 10.0
 
+    # 关键词检索（BM25）和向量检索一起用，两路结果做 RRF 融合。
+    #
+    # 为什么默认**关**：这个库里只有 249 段，bge-m3 在精确词上已经很强，
+    # 加上 BM25 未必有提升。和 query_rewrite 一样，开不开由评测数据决定，
+    # 不靠感觉。想试用：在 .env 里加 HYBRID_SEARCH=true
+    #
+    # 什么时候它才真正有价值：库上万段、或者把代码文件也灌进知识库
+    # （标识符密集，向量对这种"精确串"天生不敏感）。
+    hybrid_search: bool = False
+
     # ── 向量库 Milvus（S12-3）───────────────────────────
     # 字段名照真实项目：MILVUS_URI / MILVUS_TOKEN。
     #

@@ -324,6 +324,27 @@ def flush(client: MilvusClient, *, verbose: bool = False) -> None:
         print(f"    落盘完成    {time.perf_counter() - t0:.2f}s")
 
 
+def fetch_all(client: MilvusClient, *, limit: int = 10000) -> list[dict]:
+    """把库里所有片段的**文本**拉出来，给 BM25 建索引用。
+
+    为什么不取向量：向量一条 1024 个 float，249 条就是几 MB，
+    而建 BM25 索引只用得到文字。少传一次就少几 MB 带宽。
+
+    为什么可以一次拉完：BM25 是"全库打分"，本来就要看到所有文档。
+    库小（几百段）时这样最简单；上万段以后就不该这么干了 ——
+    要么缓存索引，要么换 Elasticsearch / Milvus 原生 BM25。
+
+    注意 limit：Milvus 单次 query 有条数上限，这里给一个宽松的 10000，
+    真到那个量级就该换方案了，而不是把 limit 调大。
+    """
+    return client.query(
+        collection_name=_collection_name(),
+        filter="is_deleted == false",
+        output_fields=["source", "heading", "content", "chunk_index"],
+        limit=limit,
+    )
+
+
 def count(client: MilvusClient, *, include_deleted: bool = False, verbose: bool = False) -> int:
     """有多少条。默认不算软删除的。
 

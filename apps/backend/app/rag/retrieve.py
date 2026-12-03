@@ -33,9 +33,10 @@ from dataclasses import dataclass
 import httpx
 
 from app.core.config import settings
+from app.rag import bm25
 from app.rag.embed import embed_texts
 from app.rag.rewrite import rewrite_queries
-from app.rag.store import Hit, get_client, search
+from app.rag.store import Hit, fetch_all, get_client, search
 
 # 召回多少条给 rerank。20 是经验值：
 #   太小（如 5）→ 正确答案可能没进来，精排无从下手；
@@ -47,10 +48,24 @@ DEFAULT_TOP_K = 5
 # 加标题也就 700 出头 —— 这里留够余量，只防异常长的片段把请求打爆。
 MAX_DOC_CHARS = 1200
 
-# 候选池上限。开了 query 改写之后，多条查询各自召回，
-# 合并去重后可能涨到 60 条；rerank 的成本随候选数线性增长，
-# 所以这里兜一个硬上限，别让"多查几条"变成"多花钱十倍"。
-MAX_POOL = 60
+# 候选池上限：送进 rerank 的条数上限。
+#
+# 最坏情况有多少条候选：
+#     不开改写、不开 hybrid   20 条（就是 recall）
+#     开改写                20 + 20×2 = 60 条
+#     两个都开              60 + 20 = 80 条   ← 现在最多
+#
+# 60 曾经放过一次坑：两个都开时池子截到 60，而 BM25 补进来的 20 段
+# 排在最后，会被**整段砍光** —— hybrid 等于白开，日志里还看不出来。
+#
+# 为什么定 100 而不是更大（实测精排服务耗时，249 段语料）：
+#     20 条 0.56s ｜ 40 条 0.35s ｜ 60 条 0.32s ｜ 80 条 0.30s
+#     100 条 0.48s ｜ 150 条 1.61s ｜ 200 条 4.55s 且**请求失败**
+#
+# 也就是说 100 条以内基本不花钱（服务是批处理的，条数不是瓶颈），
+# 越过 150 开始明显变慢，200 直接挂掉。100 既覆盖得了最坏情况 80，
+# 又离失败线足够远。真要往上加，先重新测一遍这张表。
+MAX_POOL = 100
 
 # RRF（Reciprocal Rank Fusion）的平滑常数。
 #
@@ -223,6 +238,7 @@ async def search_docs(
     milvus_client=None,
     http_client: httpx.AsyncClient | None = None,
     rewrite: bool = False,
+    hybrid: bool | None = None,
 ) -> list[Retrieved]:
     """检索：问题 →（可选改写）→ 召回 → 合并去重 → 精排 → 结果。
 
@@ -239,6 +255,12 @@ async def search_docs(
     为什么精排仍然用原问题：原问题才是用户的真实意图，
     改写出来的句子只是"找东西的钩子"。用钩子去判"这条能不能回答我的问题"，
     会把排序判偏。
+
+    hybrid=None 时看配置 settings.hybrid_search；传 True/False 可以单次覆盖
+    （命令行 --hybrid 和评测脚本就是这么用的）。
+
+    hybrid 和 rewrite 是同一套取舍：新加的一路**只补位、不抢位**，
+    保证开启它至少不会变差。实测数字见 docs/step-17.md。
     """
     if not query or not query.strip():
         raise ValueError("query 不能为空")
@@ -249,6 +271,7 @@ async def search_docs(
 
     # 召回数不能小于要返回的数，否则"精排出 5 条"这种要求根本无从满足
     recall = max(recall, top_k)
+    use_hybrid = settings.hybrid_search if hybrid is None else hybrid
 
     # ① 收集查询：原问题永远在第一位
     queries = [query]
@@ -321,9 +344,63 @@ async def search_docs(
 
         for key, _ in sorted(fused.items(), key=lambda kv: kv[1], reverse=True):
             ordered.append(best[key])
+            seen.add(key)  # 后面 BM25 靠 seen 去重，改写的也要登记
         extra_count = len(fused)
 
+    # ③.5 关键词检索（可选）：BM25 的结果**只补位、不抢位**
+    #
+    #    为什么不和向量结果混排（实测数字，和改写那次同样的结论）：
+    #      RRF 对等融合后，纯向量 hit@3 从 0.80 掉到 0.70 ——
+    #      BM25 里"什么/怎么/区别"这类词的噪声把正确片段挤下去了。
+    #      精排之后两边都是 0.90，也就是白干。
+    #
+    #    为什么"补位"更稳：向量那一路的名次一条不动，BM25 只是把
+    #    向量完全没召回、但字面命中的片段追加在后面。
+    #    这样开启它**至少不会变差** —— 对检索这种"改坏了没人报错"的环节，
+    #    这比"可能更好"重要得多（和 query 改写的取舍完全一样）。
+    #
+    #    代价是 BM25 无法把好片段往前挪。真要提升精确词命中，
+    #    该调的是粗筛宽度（recall）和切分策略，不是这一路。
+    if use_hybrid:
+        rows = fetch_all(client)
+        if rows:
+            index = bm25.build(
+                [f"{r.get('heading', '')}\n{r.get('content', '')}" for r in rows]
+            )
+            lexical = bm25.search(index, query, k=recall)
+            vector_count = len(ordered)
+
+            # 向量已经有的，一律不重复进来（key 相同即同一片段）
+            for rank, (i, _score) in enumerate(lexical, 1):
+                row = rows[i]
+                key = (str(row["source"]), int(row["chunk_index"]))
+                if key in seen:
+                    continue
+                seen.add(key)
+                ordered.append(
+                    Hit(
+                        # 没有向量分，用 0.0 标出来是"只有关键词命中"。
+                        # 别拿它当"向量分很低"来解读。
+                        score=0.0,
+                        source=key[0],
+                        heading=str(row.get("heading", "")),
+                        content=str(row.get("content", "")),
+                        chunk_index=key[1],
+                    )
+                )
+
+            _trace(
+                f"关键词 开：向量 {vector_count} 段 + BM25 补位 "
+                f"{len(ordered) - vector_count} 段 → 候选 {len(ordered)} 段"
+            )
+        else:
+            _trace("关键词 关：库里没有片段，跳过 BM25")
+
     hits = ordered[:MAX_POOL]
+    if len(ordered) > MAX_POOL:
+        # 截断必须留痕：曾经因为静默截断，BM25 补的候选被全部砍掉
+        # 而日志上完全看不出来（见 MAX_POOL 的注释）。
+        _trace(f"候选池 截断 {len(ordered)} → {MAX_POOL} 段（超上限 {len(ordered) - MAX_POOL} 段）")
 
     if len(queries) > 1:
         _trace(
