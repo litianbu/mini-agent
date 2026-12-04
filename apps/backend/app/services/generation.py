@@ -175,7 +175,10 @@ class GenerationManager:
             # 只有"显式取消"和"进程退出"会到这里。
             # 注意：客户端断开**不会**走到这里 —— 断开只影响订阅。
             await self._mark_interrupted(gen.session_id)
-            error = asyncio.CancelledError()
+            # 订阅者应该看到"正常结束"，而不是异常。
+            # 取消是用户自己点的，把它当错误抛给前端只会弹一条
+            # 没意义的红条 —— 用户明明知道自己按了停止。
+            error = None
             raise
         except BaseException as exc:  # noqa: BLE001
             error = exc

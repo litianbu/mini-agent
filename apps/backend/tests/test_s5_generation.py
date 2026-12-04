@@ -204,3 +204,30 @@ async def test_不同会话互不影响(factory) -> None:
 
     assert manager.is_running(1) and manager.is_running(2)
     await manager.aclose()
+
+
+@pytest.mark.asyncio
+async def test_取消时订阅者看到的是正常结束(factory) -> None:
+    """用户点停止，订阅者应该"流正常结束"，而不是收到一个异常。
+
+    把它当异常抛给前端，界面会弹一条红条 ——
+    可用户明明是自己按的停止，这不是错误。
+    """
+    make, _ = factory
+    manager = GenerationManager(session_factory=make)
+
+    gen = manager.start(1, _slow_source(50, delay=0.05))
+    received: list[str] = []
+
+    async def drain() -> None:
+        async for chunk in gen.subscribe():
+            received.append(chunk)
+
+    reader = asyncio.create_task(drain())
+    await asyncio.sleep(0.12)          # 让它先收到几帧
+
+    await manager.cancel(1)
+    await reader                        # 不应该抛异常
+
+    assert received, "取消之前应该已经收到过内容"
+    assert gen.ended is True

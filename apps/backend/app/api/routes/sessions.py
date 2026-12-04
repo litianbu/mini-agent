@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...schemas.session import MessageOut, SessionDetail, SessionSummary
 from ...services import session_service
+from ...services.generation import generation
 from ..deps import get_db
 
 router = APIRouter()
@@ -55,3 +56,21 @@ async def delete_session(session_id: int, db: AsyncSession = Depends(get_db)) ->
     if not await session_service.delete_session(db, session_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="会话不存在")
 
+
+@router.post("/sessions/{session_id}/cancel")
+async def cancel_generation(
+    session_id: int, db: AsyncSession = Depends(get_db)
+) -> dict[str, bool]:
+    """停掉这个会话正在跑的回答。
+
+    **为什么需要一个专门的接口**：B-1 之后，生成不再绑在 HTTP 请求上 ——
+    断开连接只是"不看了"，后台照跑。所以"停止"必须是一个显式动作，
+    不能再靠"断连接"来表达。
+
+    没有在跑的时候返回 `cancelled: false`，而不是报错：
+    用户点"停止"时它刚好结束是完全正常的，为此弹一个错误提示没有意义。
+    """
+    if await session_service.get_session(db, session_id) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="会话不存在")
+
+    return {"cancelled": await generation.cancel(session_id)}

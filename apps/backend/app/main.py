@@ -47,6 +47,28 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         except Exception as exc:
             print(f"! 数据库连接失败（服务继续启动）: {exc}")
 
+    # 清理上一次进程留下的"正在生成"。
+    #
+    # 进程被强杀（Ctrl-C 连按、崩溃、关机）时，那些后台任务来不及把状态
+    # 改回去，库里就会一直留着 generating。不清掉的话，前端进这个会话
+    # 会一直显示"正在生成中"，而实际上什么都没在跑 —— 永远不会变。
+    #
+    # 判断依据很简单：**进程刚启动时，不可能有任何生成在跑**。
+    if database.SessionLocal is not None:
+        try:
+            async with database.SessionLocal() as db:
+                result = await db.execute(
+                    text(
+                        "UPDATE sessions SET status = 'interrupted' "
+                        "WHERE status = 'generating'"
+                    )
+                )
+                await db.commit()
+                if result.rowcount:
+                    print(f"· 清理了 {result.rowcount} 个残留的生成状态")
+        except Exception as exc:
+            print(f"! 清理残留生成状态失败（服务继续启动）: {exc}")
+
     yield
 
     # 退出时把 MCP 子进程杀干净。
