@@ -6,6 +6,12 @@
 存库的时机有个讲究：
     用户消息在**流开始前**就存 —— 万一模型挂了，至少知道用户问了什么。
     助手消息在**流结束后**存 —— 必须等收齐才能拿到完整回答。
+
+**生成不归这个请求管**（B-1 改的）：
+    生成跑在 `services/generation.py` 的后台任务里，这个接口只负责
+    "把后台产出转发给浏览器"。所以用户切走、关标签页，都不再中止生成 ——
+    以前 bridge 在断开时会 cancel 产流任务，已经生成的内容全丢。
+    现在断开只取消"转发"，内容照常跑完、落库。
 """
 
 from __future__ import annotations
@@ -29,6 +35,7 @@ from ...agent.loop import chat
 from ...schemas.chat import ChatRequest
 from ...core.limiter import session_limiter
 from ...services import session_service
+from ...services.generation import GenerationBusy, generation
 from ..deps import get_db
 from ..streaming import bridge
 
@@ -73,19 +80,7 @@ async def post_chat(
         session_limiter.release(session_id)
         raise
 
-    async def event_stream() -> AsyncIterator[str]:
-        try:
-            # bridge 负责两件事：边产边发、盯着客户端断开。
-            # 断开时它会取消产流任务 —— 取消信号一路传到 httpx 连接，
-            # 模型那边立刻停，不会继续为已经离开的用户烧钱。
-            async for chunk in bridge(_stream(), request):
-                yield chunk
-        finally:
-            # 不管是正常结束、出错、还是用户断开，都要放锁。
-            # 这是唯一可靠的释放点 —— 生成器被关闭时也会执行。
-            session_limiter.release(session_id)
-
-    async def _stream() -> AsyncIterator[str]:
+    async def _stream(db: AsyncSession) -> AsyncIterator[str]:
         # 一轮对话 = 可能多轮"模型 → 工具 → 模型"。
         # 边流边攒，等到该落库的时机再写。
         text_parts: list[str] = []
@@ -114,9 +109,9 @@ async def post_chat(
             round_saved = False
 
         async for event in chat(convo):
-            # 断开检测不在这里做了 —— 交给 streaming.bridge。
-            # 原因：这一行只有在"产出新事件"时才执行，
-            # 而最需要切断的时刻恰恰是模型不产出任何事件的时候。
+            # 这里不再做任何"断开"判断。
+            # 断开是订阅侧的事（bridge 盯着），和生成无关 ——
+            # 这个循环的职责只有一个：把事件攒下来、转成 SSE、该落库时落库。
             if isinstance(event, StartEvent):
                 # start 事件补上 session_id，前端据此把地址栏切到 /sessions/123
                 event = event.model_copy(update={"session_id": session_id})
@@ -162,9 +157,32 @@ async def post_chat(
             yield to_sse(event)
 
         # 收尾：把最后一条 assistant 写掉（正常回答，没有更多工具调用）
-        # 即使用户中途断开（上面 return 了）也走不到这里，见 finally 说明
+        # 注意：用户中途断开也会走到这里 —— 因为生成已经不是"请求的一部分"了。
         if finished:
             await flush_assistant()
+
+    # 启动后台生成。从这一刻起，这次回答就不再依赖当前请求：
+    # 用户切到别的会话、关掉页面，它都会跑完并把结果写进库。
+    #
+    # GenerationBusy 是最后一道保险 —— 上面 session_limiter 已经拦过一道，
+    # 但两处判断之间隔着几个 await，理论上仍有窗口。
+    try:
+        gen = generation.start(session_id, _stream)
+    except GenerationBusy:
+        session_limiter.release(session_id)
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="这个会话的上一条回答还在生成，请稍候再发",
+        ) from None
+
+    async def event_stream() -> AsyncIterator[str]:
+        """只负责转发。
+
+        用 gen 这个对象本身，而不是 generation.get(session_id) ——
+        生成结束时会从登记表里摘掉，再查可能就是 None 了。
+        """
+        async for chunk in bridge(gen.subscribe(), request):
+            yield chunk
 
     return StreamingResponse(
         event_stream(),

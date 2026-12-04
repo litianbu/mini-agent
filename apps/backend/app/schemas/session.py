@@ -18,6 +18,7 @@ class SessionSummary(BaseModel):
 
     id: int
     title: str
+    status: str
     created_at: datetime
     updated_at: datetime
     message_count: int
@@ -46,4 +47,10 @@ class SessionDetail(BaseModel):
 
     id: int
     title: str
+
+    # 前端拿到"还在生成"就不该干等：它要么轮询，要么提示用户稍后回来。
+    # 没有这个字段的话，切回来只能看到一半消息，而且不知道是"还没生成完"
+    # 还是"生成失败了"。
+    status: str
+
     messages: list[MessageOut]

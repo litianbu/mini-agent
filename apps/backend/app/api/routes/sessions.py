@@ -24,6 +24,7 @@ async def get_sessions(db: AsyncSession = Depends(get_db)) -> list[SessionSummar
         SessionSummary(
             id=s.id,
             title=s.title,
+            status=s.status,
             created_at=s.created_at,
             updated_at=s.updated_at,
             message_count=count,
@@ -43,6 +44,7 @@ async def get_session_detail(
     messages = await session_service.list_messages(db, session_id)
     return SessionDetail(
         id=session.id,
+        status=session.status,
         title=session.title,
         messages=[MessageOut.model_validate(m) for m in messages],
     )
@@ -52,3 +54,4 @@ async def get_session_detail(
 async def delete_session(session_id: int, db: AsyncSession = Depends(get_db)) -> None:
     if not await session_service.delete_session(db, session_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="会话不存在")
+

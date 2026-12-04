@@ -92,6 +92,18 @@ async def add_message(
     return msg
 
 
+async def set_status(db: AsyncSession, session_id: int, status: str) -> None:
+    """改会话状态（idle / generating / interrupted）。
+
+    值一样就不写库：生成结束时会被调用，没必要为"状态没变"再提交一次。
+    """
+    session = await db.get(ChatSession, session_id)
+    if session is None or session.status == status:
+        return
+    session.status = status
+    await db.commit()
+
+
 async def rename_session(db: AsyncSession, session_id: int, title: str) -> None:
     """改标题。前端目前只在建会话时自动起名，这个接口留给以后手动改。"""
     session = await db.get(ChatSession, session_id)
