@@ -32,7 +32,7 @@ import {
   Typography,
 } from "antd";
 import { Markdown } from "../components/Markdown";
-import { useSession } from "../api/client";
+import { cancelSession, useSession } from "../api/client";
 import { useActiveSession } from "../context/activeSession";
 import { useChatStream } from "../hooks/useChatStream";
 import {
@@ -298,10 +298,13 @@ function ChatView({
   initialBubbles,
   sessionId,
   title,
+  remoteStatus,
 }: {
   initialBubbles: Bubble[];
   sessionId?: number;
   title?: string;
+  /** 服务端记录的生成状态。只有"别的标签页/后台还在生成"时才有意义。 */
+  remoteStatus?: string;
 }) {
   const [input, setInput] = useState("");
   const bottom = useRef<HTMLDivElement>(null);
@@ -335,6 +338,17 @@ function ChatView({
     bottom.current?.scrollIntoView({ block: "end", behavior: "smooth" });
   }, [chat.bubbles]);
 
+  // 停止 = 让后端真的停 + 断开本地连接。
+  //
+  // 两件事都要做，缺一不可：
+  //   只断连接  → 后端还在跑，还在烧 token（B-1 之后的真实行为）
+  //   只发取消  → 本地这条流还挂着，界面还在等新内容
+  const handleStop = () => {
+    const sid = sessionId ?? chat.sessionId;
+    if (sid != null) void cancelSession(sid);
+    chat.stop();
+  };
+
   const submit = () => {
     chat.send(input);
     setInput("");
@@ -367,6 +381,19 @@ function ChatView({
             <Typography.Text type="secondary">
               在下面问一句试试 —— 它可以用工具读文件、跑命令。
             </Typography.Text>
+          )}
+
+          {/* 后台还在生成：告诉用户"等一会儿就有"，别以为答案丢了。
+              这正是"切走再切回来"最容易误解的地方 —— 库里还没有回答，
+              但回答确实在生成。 */}
+          {remoteStatus === "generating" && !chat.busy && (
+            <Alert
+              type="info"
+              showIcon
+              message="这个回答还在后台生成…"
+              description="生成完会自动出现，不用刷新页面。"
+              style={{ marginTop: 8 }}
+            />
           )}
 
           {chat.error && (
@@ -412,7 +439,7 @@ function ChatView({
             >
               发送
             </Button>
-            <Button danger onClick={chat.stop} disabled={!chat.busy}>
+            <Button danger onClick={handleStop} disabled={!chat.busy}>
               停止
             </Button>
           </Space.Compact>
@@ -428,6 +455,28 @@ export default function NewSessionPage() {
   const sessionId = id ? Number(id) : undefined;
 
   const { data: detail, isLoading, error } = useSession(sessionId);
+
+  // 生成结束时换一个 ChatView 实例。
+  //
+  // 为什么要"换实例"而不是"更新 props"：ChatView 的消息在 useChatStream
+  // 里是 useState 初始化的（只在挂载时读一次）。数据重新拉回来之后，
+  // props 变了但 state 不会跟着变 —— 界面上还是"只有提问"。
+  // 换 key 是最省事、也最不容易出错的办法：新实例拿到的 initialBubbles
+  // 就是最新的。
+  //
+  // 只在 generating → 其它 的那一刻换。平时不换，
+  // 否则每次轮询都会重挂载，滚动位置和正在进行的流都会被打断。
+  const [version, setVersion] = useState(0);
+  const prevStatus = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    // 只在"正常生成完"时换实例。
+    // 被停止（interrupted）时不换 —— 换了会按库里的内容重画，
+    // 而库里没有半截回答，用户刚看到的文字会突然消失。
+    if (prevStatus.current === "generating" && detail?.status === "idle") {
+      setVersion((v) => v + 1);
+    }
+    prevStatus.current = detail?.status;
+  }, [detail?.status]);
 
   // 历史会话：数据没到之前先别挂载聊天组件（原因见文件顶部那段）
   if (sessionId !== undefined && isLoading) {
@@ -461,10 +510,11 @@ export default function NewSessionPage() {
   // 让 useChatStream 的初始值重新生效。
   return (
     <ChatView
-      key={sessionId ?? "new"}
+      key={`${sessionId ?? "new"}:${version}`}
       initialBubbles={toBubbles(detail?.messages)}
       sessionId={sessionId}
       title={detail?.title}
+      remoteStatus={detail?.status}
     />
   );
 }

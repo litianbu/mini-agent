@@ -100,6 +100,8 @@ export interface Bubble {
 export interface SessionSummary {
   id: number;
   title: string;
+  /** idle / generating / interrupted —— 见后端 sessions.status */
+  status: string;
   created_at: string;
   updated_at: string;
   message_count: number;
@@ -122,6 +124,8 @@ export interface StoredMessage {
 export interface SessionDetail {
   id: number;
   title: string;
+  /** idle / generating / interrupted */
+  status: string;
   messages: StoredMessage[];
 }
 

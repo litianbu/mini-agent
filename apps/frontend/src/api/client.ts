@@ -55,6 +55,23 @@ async function fetchSession(id: number): Promise<SessionDetail> {
   return res.json();
 }
 
+/**
+ * 停掉这个会话正在生成的回答。
+ *
+ * 为什么要单独一个请求：生成在后台跑，断开连接只是"不看了"，
+ * 不会让它停下来。想真的停，必须显式告诉后端。
+ *
+ * 故意不处理返回值/错误：这是一次"尽力而为"的动作，
+ * 就算请求失败，用户也已经不再看那个流了，不该弹错误。
+ */
+export async function cancelSession(id: number): Promise<void> {
+  try {
+    await fetch(`/api/sessions/${id}/cancel`, { method: "POST" });
+  } catch {
+    // 忽略：停不下来也不该影响界面
+  }
+}
+
 /** 侧栏/历史页的会话列表。 */
 export function useSessions() {
   return useQuery({
@@ -71,6 +88,18 @@ export function useSession(id: number | undefined) {
     queryKey: ["session", id],
     queryFn: () => fetchSession(id as number),
     enabled: id !== undefined,
+
+    // staleTime: 0 —— 每次进会话都重新读。
+    //
+    // 为什么不能吃全局的 30 秒缓存：回答是在**后台**生成的，
+    // 你切走时库里只有提问，切回来如果直接读缓存，看到的就是
+    // "只有提问、没有回答"的旧快照 —— 会以为回答丢了。
+    staleTime: 0,
+
+    // 后台还在生成就轮询，直到它不是 generating 为止。
+    // 1.5 秒是个折中：再快是白查，再慢用户会觉得"卡住了"。
+    refetchInterval: (query) =>
+      query.state.data?.status === "generating" ? 1500 : false,
   });
 }
 
